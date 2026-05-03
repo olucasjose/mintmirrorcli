@@ -73,33 +73,35 @@ var optimizeCmd = &cobra.Command{
 		mintFilteredUrls := filterMirrors(cfg.MintMirrors, scope, validCodes)
 		baseFilteredUrls := filterMirrors(cfg.BaseMirrors, scope, validCodes)
 
-		fmt.Printf("=> Analisando %d espelhos do Mint...\n", len(mintFilteredUrls))
+		fmt.Println("=======================================")
+		fmt.Printf("=> Analisando Mirrors do Mint\n")
+		fmt.Println("=======================================")
 		mintDefaultTSUrl := fmt.Sprintf("%s/db/version", cfg.MintDefault)
 		mintDefTime, mintHasTime := mirror.GetLastModified(mintDefaultTSUrl)
 
 		mintTester := mirror.NewHTTPTester(cfg.Codename, false, mintDefTime, mintHasTime)
-		mintRanking := mirror.RunPool(mintFilteredUrls, mintTester, 80)
+		mintRanking := mirror.RunRealtimeBenchmark(mintFilteredUrls, mintTester)
 
 		bestMint := cfg.MintDefault
 		if len(mintRanking) > 0 && mintRanking[0].Valid {
 			bestMint = mintRanking[0].URL
 		}
-		printTop3(mintRanking)
-		fmt.Printf("Melhor mirror Mint: %s\n\n", bestMint)
+		fmt.Printf("\n🏆 Melhor mirror Mint: %s\n\n", bestMint)
 
-		fmt.Printf("=> Analisando %d espelhos da Base...\n", len(baseFilteredUrls))
+		fmt.Println("=======================================")
+		fmt.Printf("=> Analisando Mirrors Base (Ubuntu/Debian)\n")
+		fmt.Println("=======================================")
 		baseDefaultTSUrl := fmt.Sprintf("%s/ls-lR.gz", cfg.BaseDefault)
 		baseDefTime, baseHasTime := mirror.GetLastModified(baseDefaultTSUrl)
 
 		baseTester := mirror.NewHTTPTester(cfg.BaseCodename, true, baseDefTime, baseHasTime)
-		baseRanking := mirror.RunPool(baseFilteredUrls, baseTester, 80)
+		baseRanking := mirror.RunRealtimeBenchmark(baseFilteredUrls, baseTester)
 
 		bestBase := cfg.BaseDefault
 		if len(baseRanking) > 0 && baseRanking[0].Valid {
 			bestBase = baseRanking[0].URL
 		}
-		printTop3(baseRanking)
-		fmt.Printf("Melhor mirror Base: %s\n\n", bestBase)
+		fmt.Printf("\n🏆 Melhor mirror Base: %s\n\n", bestBase)
 
 		if dryRun {
 			fmt.Println("=> Dry-run finalizado. APT não foi alterado.")
@@ -140,19 +142,6 @@ func filterMirrors(mirrors []config.Mirror, scope string, validCodes []string) [
 		}
 	}
 	return urls
-}
-
-func printTop3(ranking []mirror.Result) {
-	count := 0
-	for _, res := range ranking {
-		if res.Valid {
-			fmt.Printf("   %s (Velocidade: %.2f MB/s)\n", res.URL, res.Speed/1024/1024)
-			count++
-			if count == 3 {
-				break
-			}
-		}
-	}
 }
 
 func init() {
