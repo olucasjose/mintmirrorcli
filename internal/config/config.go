@@ -8,17 +8,22 @@ import (
 	"strings"
 )
 
-// Config armazena os dados vitais para a CLI extraídos do mintsources.conf
+// Mirror representa uma URL de repositório atrelada ao seu país de origem
+type Mirror struct {
+	URL         string
+	CountryCode string
+}
+
+// Config armazena os dados vitais extraídos do mintsources.conf
 type Config struct {
 	Codename      string
 	BaseCodename  string
 	MintDefault   string
 	BaseDefault   string
-	MintMirrors   []string
-	BaseMirrors   []string
+	MintMirrors   []Mirror
+	BaseMirrors   []Mirror
 }
 
-// GetOSCodename lê /etc/os-release e extrai o VERSION_CODENAME
 func GetOSCodename(reader io.Reader) (string, error) {
 	scanner := bufio.NewScanner(reader)
 	for scanner.Scan() {
@@ -33,8 +38,6 @@ func GetOSCodename(reader io.Reader) (string, error) {
 	return "", fmt.Errorf("VERSION_CODENAME não encontrado")
 }
 
-// ParseMintConfig lê o mintsources.conf. 
-// Recebe um io.Reader para permitir testes unitários isolados do disco.
 func ParseMintConfig(reader io.Reader) (*Config, error) {
 	cfg := &Config{}
 	scanner := bufio.NewScanner(reader)
@@ -74,7 +77,6 @@ func ParseMintConfig(reader io.Reader) (*Config, error) {
 		return nil, err
 	}
 
-	// Lê as URLs dos arquivos extraídos
 	if mintMirrorListPath != "" {
 		cfg.MintMirrors = parseMirrorList(mintMirrorListPath)
 	}
@@ -85,29 +87,37 @@ func ParseMintConfig(reader io.Reader) (*Config, error) {
 	return cfg, nil
 }
 
-// parseMirrorList lê as URLs dos arquivos de lista, como faz o mintSources.py
-func parseMirrorList(path string) []string {
+func parseMirrorList(path string) []Mirror {
 	file, err := os.Open(path)
 	if err != nil {
 		return nil
 	}
 	defer file.Close()
 
-	var urls []string
+	var mirrors []Mirror
+	var currentCountry string
 	scanner := bufio.NewScanner(file)
+
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
-		// Ignora comentários de localização e ubuntu-ports
-		if line == "" || strings.HasPrefix(line, "#LOC:") || strings.Contains(line, "ubuntu-ports") {
+		if line == "" || strings.Contains(line, "ubuntu-ports") {
+			continue
+		}
+
+		// Captura o país do comentário para aplicar aos próximos mirrors
+		if strings.HasPrefix(line, "#LOC:") {
+			currentCountry = strings.TrimPrefix(line, "#LOC:")
+			continue
+		}
+		if strings.HasPrefix(line, "#") {
 			continue
 		}
 		
-		// A URL é a primeira coluna
 		parts := strings.Fields(line)
 		if len(parts) > 0 {
 			url := strings.TrimRight(parts[0], "/")
-			urls = append(urls, url)
+			mirrors = append(mirrors, Mirror{URL: url, CountryCode: currentCountry})
 		}
 	}
-	return urls
+	return mirrors
 }

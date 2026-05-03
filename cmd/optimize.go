@@ -7,6 +7,7 @@ import (
 
 	"mintmirrorcli/internal/apt"
 	"mintmirrorcli/internal/config"
+	"mintmirrorcli/internal/geo"
 	"mintmirrorcli/internal/mirror"
 
 	"github.com/spf13/cobra"
@@ -23,22 +24,20 @@ var optimizeCmd = &cobra.Command{
 	Short: "Encontra os mirrors mais rápidos e atualiza o APT",
 	Long:  `Mede a latência e atualiza os arquivos de configuração do APT com os melhores mirrors do Mint e da base.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		// Validação de privilégios e flags
 		scope = strings.ToLower(scope)
 		if scope != "country" && scope != "continent" && scope != "all" {
 			return fmt.Errorf("escopo inválido. Use: country, continent ou all")
 		}
 
 		if !dryRun && os.Geteuid() != 0 {
-			return fmt.Errorf("a alteração de arquivos do sistema exige privilégios de root. Tente rodar com sudo ou use a flag --dry-run")
+			return fmt.Errorf("a alteração de arquivos exige root. Use sudo ou a flag --dry-run")
 		}
 
 		if dryRun {
-			fmt.Println("=> MODO DRY-RUN ATIVADO: Nenhuma configuração do sistema será alterada.")
+			fmt.Println("=> MODO DRY-RUN ATIVADO: Nenhuma configuração será alterada.")
 		}
-		fmt.Printf("=> Escopo de busca definido para: %s\n\n", scope)
+		fmt.Printf("=> Escopo de busca: %s\n\n", scope)
 
-		// Leitura de OS e Configuração
 		osReleaseFile, err := os.Open("/etc/os-release")
 		if err != nil {
 			return fmt.Errorf("falha ao abrir /etc/os-release: %v", err)
@@ -60,15 +59,26 @@ var optimizeCmd = &cobra.Command{
 			return fmt.Errorf("falha ao parsear mintsources.conf: %v", err)
 		}
 
-		// TODO (Fase 2): Filtragem de geolocalização com base na variável `scope` e `cfg.MintMirrors`/`cfg.BaseMirrors`.
+		fmt.Println("=> Determinando geolocalização...")
+		userCountry := geo.GetUserCountry()
+		fmt.Printf("País detectado: %s\n\n", userCountry)
 
-		// TODO (Fase 3): Refatoração do Motor de Testes. Atualmente mantemos o Pool antigo com 80 workers para não quebrar a compilação, será reescrito na Fase 3.
-		fmt.Println("=> Testando Mirrors do Mint...")
+		var validCodes []string
+		if scope == "continent" {
+			validCodes = geo.GetCountriesInSameRegion(userCountry)
+		} else if scope == "country" {
+			validCodes = []string{userCountry}
+		}
+
+		mintFilteredUrls := filterMirrors(cfg.MintMirrors, scope, validCodes)
+		baseFilteredUrls := filterMirrors(cfg.BaseMirrors, scope, validCodes)
+
+		fmt.Printf("=> Analisando %d espelhos do Mint...\n", len(mintFilteredUrls))
 		mintDefaultTSUrl := fmt.Sprintf("%s/db/version", cfg.MintDefault)
 		mintDefTime, mintHasTime := mirror.GetLastModified(mintDefaultTSUrl)
 
 		mintTester := mirror.NewHTTPTester(cfg.Codename, false, mintDefTime, mintHasTime)
-		mintRanking := mirror.RunPool(cfg.MintMirrors, mintTester, 80)
+		mintRanking := mirror.RunPool(mintFilteredUrls, mintTester, 80)
 
 		bestMint := cfg.MintDefault
 		if len(mintRanking) > 0 && mintRanking[0].Valid {
@@ -77,12 +87,12 @@ var optimizeCmd = &cobra.Command{
 		printTop3(mintRanking)
 		fmt.Printf("Melhor mirror Mint: %s\n\n", bestMint)
 
-		fmt.Println("=> Testando Mirrors Base (Ubuntu/Debian)...")
+		fmt.Printf("=> Analisando %d espelhos da Base...\n", len(baseFilteredUrls))
 		baseDefaultTSUrl := fmt.Sprintf("%s/ls-lR.gz", cfg.BaseDefault)
 		baseDefTime, baseHasTime := mirror.GetLastModified(baseDefaultTSUrl)
 
 		baseTester := mirror.NewHTTPTester(cfg.BaseCodename, true, baseDefTime, baseHasTime)
-		baseRanking := mirror.RunPool(cfg.BaseMirrors, baseTester, 80)
+		baseRanking := mirror.RunPool(baseFilteredUrls, baseTester, 80)
 
 		bestBase := cfg.BaseDefault
 		if len(baseRanking) > 0 && baseRanking[0].Valid {
@@ -91,9 +101,8 @@ var optimizeCmd = &cobra.Command{
 		printTop3(baseRanking)
 		fmt.Printf("Melhor mirror Base: %s\n\n", bestBase)
 
-		// Aplicação Condicional
 		if dryRun {
-			fmt.Println("=> Dry-run finalizado. Nenhuma alteração foi feita no APT.")
+			fmt.Println("=> Dry-run finalizado. APT não foi alterado.")
 			return nil
 		}
 
@@ -104,7 +113,7 @@ var optimizeCmd = &cobra.Command{
 		}
 
 		if noUpdate {
-			fmt.Println("=> Atualização de cache ignorada (--no-update). Execute 'sudo apt-get update' manualmente.")
+			fmt.Println("=> Cache APT não será atualizada (--no-update).")
 			return nil
 		}
 
@@ -113,9 +122,24 @@ var optimizeCmd = &cobra.Command{
 			return fmt.Errorf("falha ao atualizar a cache: %v", err)
 		}
 
-		fmt.Println("=> Otimização concluída com sucesso!")
+		fmt.Println("=> Otimização concluída!")
 		return nil
 	},
+}
+
+func filterMirrors(mirrors []config.Mirror, scope string, validCodes []string) []string {
+	var urls []string
+	codeMap := make(map[string]bool)
+	for _, code := range validCodes {
+		codeMap[code] = true
+	}
+
+	for _, m := range mirrors {
+		if scope == "all" || codeMap[m.CountryCode] {
+			urls = append(urls, m.URL)
+		}
+	}
+	return urls
 }
 
 func printTop3(ranking []mirror.Result) {
